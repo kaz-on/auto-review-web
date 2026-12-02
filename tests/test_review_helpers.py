@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from webreview import config, github_auth, review
+from webreview import config, github_auth, prompt, review
 from webreview.errors import ReviewError
 from webreview.github_api import PullRequest
 from webreview.review import ParsedPR
@@ -352,14 +352,14 @@ def test_プロンプトに比較対象のコミットと_pr_本文を埋める(
         title="タイトル", body="本文",
     )
 
-    prompt = review._build_prompt(pull)
+    text = review._build_prompt(pull)
 
-    assert "git diff deadbeef...HEAD" in prompt
-    assert "'main'" in prompt
-    assert "<PR_BODY>\n本文\n</PR_BODY>" in prompt
-    assert "タイトル" in prompt
+    assert "git diff deadbeef...HEAD" in text
+    assert "'main'" in text
+    assert "<PR_BODY>\n本文\n</PR_BODY>" in text
+    assert "タイトル" in text
     # 既定はバグ限定 (codex の既定のレビュー指針のまま)。
-    assert "code quality" not in prompt
+    assert "code quality" not in text
 
 
 def test_品質改善を含めるときだけ指示を足す():
@@ -368,12 +368,12 @@ def test_品質改善を含めるときだけ指示を足す():
         title="タイトル", body="本文",
     )
 
-    prompt = review._build_prompt(pull, include_quality=True)
+    text = review._build_prompt(pull, include_quality=True)
 
-    assert review._QUALITY_PROMPT in prompt
+    assert prompt.QUALITY_PROMPT in text
     # 元の指示は残したまま、指示同士をまとめる (PR の情報は末尾のまま)。
-    assert "git diff deadbeef...HEAD" in prompt
-    assert prompt.index(review._QUALITY_PROMPT) < prompt.index("Pull Request Title:")
+    assert "git diff deadbeef...HEAD" in text
+    assert text.index(prompt.QUALITY_PROMPT) < text.index("Pull Request Title:")
 
 
 # --- リポジトリの準備 --------------------------------------------------------

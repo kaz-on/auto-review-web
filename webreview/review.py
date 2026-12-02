@@ -36,7 +36,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, forge, reviews
+from . import config, forge, prompt, reviews
 from .errors import ReviewError
 
 from .forge import ProgressFn, PullRequest
@@ -180,28 +180,17 @@ def _codex_env() -> dict[str, str]:
     return env
 
 
-def _codex_args(prompt: str) -> list[str]:
-    """codex の起動引数を組み立てる。
+def _codex_args(prompt_text: str) -> list[str]:
+    """codex の起動引数。Web からの非対話実行で、設定は config から取る。
 
-    Web からの非対話実行なので、承認待ちで止まらない設定を固定で渡す。サンドボックスは
-    workspace-write にして、レビュー中の動作確認で一時ファイルやビルド成果物を作業ツリーに
-    置けるようにする (read-only だと、codex はメモリ上の fd を使う回りくどい方法で
-    実行を試みる)。.git は codex が書き込み禁止にするので、次に動かす git に hook や
-    設定を仕込まれることはない。ネットワークは既定でも拒否だが、~/.codex/config.toml の
-    設定で開かないよう明示する。書き込んだものは次回の clean -ffdx で消える。
-    推論サマリはレビュー本文に混ざるノイズなので抑制する。
+    サンドボックスで書き込んだものは次回の clean -ffdx で消える。
     """
-    args = [config.CODEX_BIN, "--model", config.REVIEW_MODEL]
-    if config.REVIEW_REASONING_EFFORT:
-        args += ["--config", f"model_reasoning_effort={config.REVIEW_REASONING_EFFORT}"]
-    args += [
-        "--sandbox", "workspace-write",
-        "--config", "sandbox_workspace_write.network_access=false",
-        "--ask-for-approval", "never",
-        "--config", "model_reasoning_summary=none",
-        "review", prompt,
-    ]
-    return args
+    return prompt.codex_args(
+        config.CODEX_BIN,
+        config.REVIEW_MODEL,
+        config.REVIEW_REASONING_EFFORT,
+        prompt_text,
+    )
 
 
 def _model_label() -> str:
@@ -353,66 +342,16 @@ def _checkout_pr(
     )
 
 
-# codex の既定のレビュー指針は「一般的なコード品質の指摘」を明示的に除外している。
-# 品質改善を含めるレビューでは、その除外だけを打ち消し、他の条件 (この変更で入った
-# ものに限る・既存コードの厳密さに合わせる) は残す。ファイルと行範囲を必ず付けさせる
-# のは、findings が行コメントに変換できる書式に揃えるため。
-_QUALITY_PROMPT = """\
-For this review, do not limit findings to correctness bugs. This instruction \
-overrides the default review guidelines where they exclude general code quality \
-concerns and non-blocking issues.
-
-Also report discrete, actionable improvements that the author would likely make \
-before merging, including:
-
-- readability and clarity problems
-- unnecessary complexity
-- misleading or weak naming
-- poor separation of responsibilities
-- duplication introduced by the change
-- maintainability problems
-- API or interface design problems
-- brittle or unnecessarily implementation-coupled tests
-- missing tests for important behavior
-- code that is substantially harder to understand than a simpler equivalent
-
-Treat these as valid findings even when the current behavior is technically correct.
-
-Every other part of the review guidelines still applies: report only issues \
-introduced by this change, not pre-existing ones; match the rigor level of the \
-existing codebase; and anchor each finding to a specific file and line range, as \
-with any other finding. Do not report purely subjective formatting preferences or \
-trivial style nits. Only report an improvement when it is concrete, localized, \
-actionable, and would materially improve the changed code.
-
-Use [P3] for non-blocking quality improvements unless their impact warrants a \
-higher priority. Quality findings must not by themselves make the overall \
-correctness verdict negative.
-"""
-
-
 def _build_prompt(pull: PullRequest, include_quality: bool = False) -> str:
-    base_ref = pull.base_ref
-    # base ブランチの先端ではなく PR の base コミットと比べる。三点ドットなので、
-    # そこから枝分かれした地点 (merge-base) からの差分になる。
-    base_commit = pull.base_sha
-    # 指示はすべて先に置き、PR のタイトル・本文 (作者が書いた文章) は末尾に回す。
-    instructions = (
-        f"Review the code changes against the target branch '{base_ref}'. "
-        f"The merge target commit for this comparison is {base_commit}. "
-        f"Run `git diff {base_commit}...HEAD` to inspect the changes relative to {base_ref}.\n"
-        "Provide prioritized, actionable findings. Write review comments in Japanese.\n"
-    )
-    if include_quality:
-        instructions += "\n" + _QUALITY_PROMPT
+    # 比較対象は base ブランチの先端ではなく PR の base コミット。
     return (
-        f"{instructions}\n"
+        f"{prompt.instructions(pull.base_ref, pull.base_sha, include_quality)}\n"
         f"Pull Request Title:\n{pull.title}\n\n"
         f"Pull Request Body:\n<PR_BODY>\n{pull.body}\n</PR_BODY>\n"
     )
 
 
-def _run_codex(prompt: str, repo_path: Path, err_path: Path) -> CodexRun:
+def _run_codex(prompt_text: str, repo_path: Path, err_path: Path) -> CodexRun:
     """codex を実行し、stdout を本文として返す。stderr は err_path に流す。
 
     タイムアウト時はプロセスグループごと終了させる。codex は bubblewrap 経由で
@@ -423,7 +362,7 @@ def _run_codex(prompt: str, repo_path: Path, err_path: Path) -> CodexRun:
     with err_path.open("wb") as err_f:
         try:
             proc = subprocess.Popen(
-                _codex_args(prompt),
+                _codex_args(prompt_text),
                 cwd=str(repo_path),
                 stdout=subprocess.PIPE,
                 stderr=err_f,
@@ -493,7 +432,7 @@ def run_review(
     """1 件のレビューを最後まで実行し、DB に登録したレビューを返す。
 
     include_quality を立てると、バグ以外に書き方・品質の改善もレビュー対象に含める
-    (プロンプトの違いは _QUALITY_PROMPT を参照)。どちらで実行したかはレビューに
+    (プロンプトの違いは prompt.QUALITY_PROMPT を参照)。どちらで実行したかはレビューに
     記録するので、あとから集計で見分けられる。
     """
     progress = progress or (lambda _msg: None)
@@ -510,7 +449,7 @@ def run_review(
     progress("PR のタイトル・本文からプロンプトを組み立てます...")
     if include_quality:
         progress("バグに加えて、書き方・品質の改善も指摘対象に含めます。")
-    prompt = _build_prompt(pull, include_quality)
+    prompt_text = _build_prompt(pull, include_quality)
 
     output_dir = config.repo_logs_path(pr.owner, pr.repo)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -522,7 +461,7 @@ def run_review(
 
     progress(f"codex レビューを実行します ({_model_label()})...")
     try:
-        run = _run_codex(prompt, repo_path, tmp_path)
+        run = _run_codex(prompt_text, repo_path, tmp_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
