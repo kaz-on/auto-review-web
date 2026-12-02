@@ -24,11 +24,14 @@ webreview/
   reviews.py     レビュー結果の永続化・集計・PR タイトルキャッシュ
   worker.py      単一ワーカーによる直列実行キュー
   export.py      レビューと指摘の CSV 書き出し
+  local.py       ローカルのブランチをレビューする CLI（標準ライブラリだけで動く）
   server.py      Flask（REST API + 静的配信）
   static/        フロントエンド（HTML / CSS / JS）
     types.d.ts   API レスポンスの型（型検査専用。配信はしない）
 tests/                pytest によるテスト
 run.sh                起動スクリプト（ホスト直接起動用）
+local-review          ローカル版の起動スクリプト（Linux / macOS。Python のスクリプト）
+local-review.cmd      ローカル版の起動スクリプト（Windows。改行は CRLF に固定）
 Dockerfile            codex / アプリを含むイメージ定義
 docker-compose.yml    起動定義（volume・環境変数）
 secrets/              GitHub App の秘密鍵置き場（.gitignore 済み）
@@ -37,6 +40,8 @@ requirements-dev.txt  テスト・型検査用の追加依存
 pyrightconfig.json    Python の型検査設定（Pylance も読む）
 tsconfig.json         フロントエンドの型検査設定（ビルドはしない）
 ```
+
+ローカル版（`local.py`）は venv なしで動かすので、`local.py` と、そこから import するモジュール（`prompt` / `findings` / `handoff` / `paths` と、`handoff` が使う `reviews` / `db` / `forge` / `config`）には標準ライブラリ以外を import しない。Flask や PyJWT を使うのは `server.py` / `github_auth.py` だけにしておく。
 
 ## テスト
 

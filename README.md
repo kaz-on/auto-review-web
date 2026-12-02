@@ -2,7 +2,7 @@
 
 LAN 内の PC からブラウザで使える、[Codex CLI](https://github.com/openai/codex)（OpenAI）による PR レビューの実行・投稿・集計ツール。
 
-レビューの対象は、GitHub（github.com）のプルリクエスト、GitHub 互換の REST API を持つセルフホストのサービスのプルリクエスト（下記「GitHub 互換のサービス」）、GitLab のマージリクエスト（下記「GitLab」）。1 つのインスタンスで扱えるのはこのうち 1 つのサービスだけ。PR / MR になっていないブランチやコミットはレビューできない。GitHub Enterprise Server は互換のサービスと同じ設定で動く見込みだが、確かめていない。
+レビューの対象は、GitHub（github.com）のプルリクエスト、GitHub 互換の REST API を持つセルフホストのサービスのプルリクエスト（下記「GitHub 互換のサービス」）、GitLab のマージリクエスト（下記「GitLab」）。1 つのインスタンスで扱えるのはこのうち 1 つのサービスだけ。PR / MR になっていないブランチやコミットは Web からはレビューできないが、手元のブランチは同じ指示で `local-review` からレビューできる（下記「ローカルのブランチのレビュー」）。GitHub Enterprise Server は互換のサービスと同じ設定で動く見込みだが、確かめていない。
 
 このアプリケーションは Claude Code を利用して作成されている。
 
@@ -360,6 +360,25 @@ codex の既定のレビュー指針は、指摘を実際のバグに絞り、�
 PR のタイトルと説明文（GitLab では MR の説明）も codex に渡している。その PR だけに関わる指示は、PR の説明に書くとよい。たとえば変更の意図、重点的に見てほしい箇所、意図して変えた仕様（指摘しなくてよいこと）などを書いておくと、レビューに反映される。
 
 説明文はレビューを始めるときに取得するので、書き直したらレビューを投入し直す。
+
+## ローカルのブランチのレビュー（`local-review`）
+
+PR を作る前の手元のブランチを、Web アプリと同じ指示で手元の codex にレビューさせる。サーバは使わず、結果は端末に出るだけで、どこにも投稿・保存しない。Linux / macOS は `local-review`、Windows は `local-review.cmd` を、レビューしたいリポジトリの中で実行する。
+
+```bash
+cd ~/src/my-repo
+~/auto-review-web/local-review                 # origin/HEAD（無ければ main か master）と比べる
+~/auto-review-web/local-review --base develop  # 比べる相手を指定する
+~/auto-review-web/local-review --handoff       # 指摘を番号付きでまとめた、AI エージェント向けの文面を出す
+```
+
+- **必要なもの**: Python 3.10 以上、`git`、`codex`（ログイン済みであること）。依存パッケージは無いので venv は要らない。このリポジトリを clone しておけば、起動スクリプトがそこから読み込む（Windows では `py` ランチャーがあればそれを、無ければ `python` を使う）。PATH の通った場所に起動スクリプトへのリンクを置いておくと、`local-review` だけで呼べる。
+- **レビューの対象**: コミット済みの HEAD と、base から分かれた地点との差分（Web アプリの PR と同じ `git diff <base>...HEAD`）。コミットしていない変更は対象外で、あれば警告を出す。submodule の中身も見ない。
+- **プロンプト**: Web アプリと共通（`webreview/prompt.py`）。PR のタイトルと本文の代わりに、ブランチ名と base からのコミットメッセージを渡す。品質改善の指摘は既定で ON で、`--no-quality` で OFF にできる。レビュー対象のリポジトリの `AGENTS.md` も同じように読まれる。
+- **モデル**: 既定は環境変数 `REVIEW_MODEL` / `REVIEW_REASONING_EFFORT`（未設定なら Web アプリと同じ既定値）。`--model` / `--reasoning-effort` で変えられる。
+- **作業ツリー**: codex は手元の作業ツリーではなく、一時ディレクトリに作った HEAD の worktree で動く。Web アプリと同じ workspace-write のサンドボックスで動作確認のファイルを作っても手元には残らず、レビュー中も手元で作業を続けられる。worktree はレビューのあとで消し、本文中のパスはリポジトリのルートからの相対パスに直して出す。
+- **出力**: レビュー本文は stdout、codex の進捗（実行したコマンドとその出力）とこのツールのメッセージは stderr に出る。進捗を出したくないときは `--quiet`。
+- **Windows**: プロンプトは stdin で渡すので、npm で入れた `codex.cmd` 経由でも壊れない。ただし Windows での動作と、Windows での codex のサンドボックスの効き方は確かめていない。
 
 ## ドキュメント
 

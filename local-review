@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""ローカルのブランチを auto-review-web と同じ指示で codex にレビューさせる。
+
+レビューしたいリポジトリの中で実行する。PATH の通った場所にシンボリックリンクを
+置いてもよい。標準ライブラリだけで動くので venv は要らない。使い方: local-review --help
+
+python -m webreview.local ではなくこのスクリプトから起動するのは、-m だとカレント
+ディレクトリ (レビューするリポジトリ) が import の検索パスの先頭に入り、そこにある
+re.py などが標準ライブラリの代わりに読み込まれるため。スクリプトとして起動すれば、
+入るのはこのファイルのディレクトリ (リンクなら実体の場所) になる。
+"""
+
+import sys
+
+if sys.version_info < (3, 10):
+    sys.exit("local-review には Python 3.10 以上が必要です。")
+
+from webreview.local import main  # noqa: E402
+
+sys.exit(main())

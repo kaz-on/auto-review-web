@@ -16,7 +16,7 @@ from . import config, findings, forge, reviews
 from .paths import Roots
 from .reviews import Review
 
-__all__ = ["handoff"]
+__all__ = ["finding_paragraphs", "handoff"]
 
 
 def handoff(review: Review) -> str | None:
@@ -41,9 +41,16 @@ def handoff(review: Review) -> str | None:
         parts.append(
             "手元のコードがレビューしたコミットと異なる場合は、現在のコードで確かめてください。"
         )
-    for number, item in enumerate(items, 1):
-        parts.extend(_finding(number, item, roots))
+    parts.extend(finding_paragraphs(items, roots))
     return "\n\n".join(parts) + "\n"
+
+
+def finding_paragraphs(items: list[findings.Item], roots: Roots) -> list[str]:
+    """指摘を番号付きの段落にする。ローカル版 (local) の出力でも使う。"""
+    paragraphs: list[str] = []
+    for number, item in enumerate(items, 1):
+        paragraphs.extend(_finding(number, item, roots))
+    return paragraphs
 
 
 def _finding(number: int, item: findings.Item, roots: Roots) -> list[str]:
